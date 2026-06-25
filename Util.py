@@ -3,13 +3,23 @@ import torch, random
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix, find
-from sparse import COO
+try:
+    from sparse import COO
+except ImportError:
+    COO = None
 import torch.nn.functional as F
 import pickle
 
+USE_CUDA = torch.cuda.is_available()
+
+def set_cuda_enabled(enabled):
+    global USE_CUDA
+    USE_CUDA = bool(enabled) and torch.cuda.is_available()
+
 def setup_seed(seed):
      torch.manual_seed(seed)
-     torch.cuda.manual_seed_all(seed)
+     if torch.cuda.is_available():
+          torch.cuda.manual_seed_all(seed)
      np.random.seed(seed)
      random.seed(seed)
 
@@ -23,13 +33,13 @@ def transfer_df2list(df):
 
 
 def trans_to_cuda(variable):
-    if torch.cuda.is_available():
+    if USE_CUDA:
         return variable.cuda()
     else:
         return variable
 
 def trans_to_cpu(variable):
-    if torch.cuda.is_available():
+    if USE_CUDA:
         return variable.cpu()
     else:
         return variable

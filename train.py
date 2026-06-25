@@ -93,3 +93,36 @@ def train_test(model, train_data, test_data):
                 else:
                     metrics['mrr%d' %K].append(1 / (np.where(prediction == target - 1)[0][0]+1))
     return metrics, total_loss, total_ssl_loss
+
+def export_topk_predictions(model, data, topk):
+    if topk <= 0:
+        raise ValueError("topk must be positive.")
+    model.eval()
+    rankings = []
+    scores_out = []
+    batch_size = model.batch_size
+    with torch.no_grad():
+        for start in range(0, data.length, batch_size):
+            real_indices = np.arange(start, min(start + batch_size, data.length))
+            if len(real_indices) == 0:
+                continue
+            if len(real_indices) < batch_size:
+                pad_count = batch_size - len(real_indices)
+                padded_indices = np.concatenate(
+                    [real_indices, np.repeat(real_indices[-1], pad_count)]
+                )
+            else:
+                padded_indices = real_indices
+            _, _, scores = train_batch(model, padded_indices, data)
+            scores = trans_to_cpu(scores).detach()
+            values, indices = torch.topk(scores, k=topk, dim=1)
+            values = values[: len(real_indices)].cpu().numpy().tolist()
+            indices = indices[: len(real_indices)].cpu().numpy().tolist()
+            rankings.extend([[int(index) + 1 for index in row] for row in indices])
+            scores_out.extend([[float(value) for value in row] for row in values])
+    if len(rankings) != data.length:
+        raise RuntimeError(
+            "Prediction export row count mismatch: %d vs %d."
+            % (len(rankings), data.length)
+        )
+    return rankings, scores_out
