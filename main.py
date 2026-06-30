@@ -61,6 +61,7 @@ def build_parser():
     parser.add_argument('--prediction_output_path', default=None, help='top-k prediction JSON path')
     parser.add_argument('--metrics_output_path', default=None, help='optional aggregate metrics JSON path')
     parser.add_argument('--resolved_config_output_path', default=None, help='optional resolved runtime config JSON path')
+    parser.add_argument('--per_epoch_prediction_dir', default=None, help='optional per-epoch top-k prediction JSON directory')
     return parser
 
 
@@ -196,6 +197,21 @@ def write_json(path, payload):
         handle.write("\n")
 
 
+def export_prediction_json(path, model, data, args, n_items, effective_topk, epoch=None):
+    rankings, scores = export_topk_predictions(model, data, effective_topk)
+    prediction_payload = {
+        "topk": int(effective_topk),
+        "requested_topk": int(args.topk),
+        "n_node": int(n_items),
+        "num_examples": len(rankings),
+        "rankings": rankings,
+    }
+    if epoch is not None:
+        prediction_payload["epoch"] = int(epoch)
+    write_json(path, prediction_payload)
+    return prediction_payload
+
+
 def write_resolved_config(args, n_items, effective_topk, seed, gpu_id, cuda_enabled):
     if args.resolved_config_output_path is None:
         return
@@ -218,6 +234,7 @@ def write_resolved_config(args, n_items, effective_topk, seed, gpu_id, cuda_enab
             "intent_num": int(args.intent_num),
             "dataset": args.dataset,
             "prediction_output_path": args.prediction_output_path,
+            "per_epoch_prediction_dir": args.per_epoch_prediction_dir,
         },
     )
 
@@ -261,6 +278,10 @@ def main():
     train_data = Data(train_seqs, "train", all_train, args, shuffle=True, n_node=n_items)
     metric_test_data = Data(test_seqs, "test", all_train, args, shuffle=True, n_node=n_items)
     export_test_data = Data(test_seqs, "test", all_train, args, shuffle=False, n_node=n_items)
+    per_epoch_prediction_dir = None
+    if args.per_epoch_prediction_dir is not None:
+        per_epoch_prediction_dir = Path(args.per_epoch_prediction_dir)
+        per_epoch_prediction_dir.mkdir(parents=True, exist_ok=True)
     model = trans_to_cuda(EnHSG(n_items, n_sess, args))
     start = time.time()
     top_K = [5, 10, 20]
@@ -296,16 +317,29 @@ def main():
                   (total_loss, K, best_results['metric%d' % K][0], K, best_results['metric%d' % K][1],
                    best_results['epoch%d' % K][0], best_results['epoch%d' % K][1]))
 
+        if per_epoch_prediction_dir is not None:
+            epoch_number = epoch + 1
+            epoch_path = per_epoch_prediction_dir / ("epoch_%03d.json" % epoch_number)
+            export_prediction_json(
+                epoch_path,
+                model,
+                export_test_data,
+                args,
+                n_items,
+                effective_topk,
+                epoch=epoch_number,
+            )
+            print("wrote DT-GAT per-epoch predictions:", epoch_path)
+
     if args.prediction_output_path is not None:
-        rankings, scores = export_topk_predictions(model, export_test_data, effective_topk)
-        prediction_payload = {
-            "topk": int(effective_topk),
-            "requested_topk": int(args.topk),
-            "n_node": int(n_items),
-            "num_examples": len(rankings),
-            "rankings": rankings,
-        }
-        write_json(args.prediction_output_path, prediction_payload)
+        export_prediction_json(
+            args.prediction_output_path,
+            model,
+            export_test_data,
+            args,
+            n_items,
+            effective_topk,
+        )
         print("wrote DT-GAT predictions:", args.prediction_output_path)
 
     if last_metrics is not None:
